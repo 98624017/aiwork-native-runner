@@ -46,13 +46,18 @@ on:
         required: false
         default: false
         type: boolean
+      reveal_file:
+        description: Verify native file manager selection on the requested platforms
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   plan:
-    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.targets != 'all' || inputs.history_path_case)
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.targets != 'all' || inputs.history_path_case || inputs.reveal_file)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -71,6 +76,21 @@ jobs:
           if [[ "$REQUESTED_TARGETS" != windows-x64 || "$EXPORT_UPDATES" != false ||
                 "$R2_DIRECT_UPLOAD" != false || "$REGISTRY_PRESSURE" != false ]]; then
             echo 'Windows history validation requires windows-x64 and disabled delivery and stress options.' >&2
+            exit 1
+          fi
+      - name: Check native file selection validation inputs
+        if: inputs.reveal_file
+        shell: bash
+        env:
+          EXPORT_UPDATES: ${{ inputs.export_updates }}
+          R2_DIRECT_UPLOAD: ${{ inputs.r2_direct_upload }}
+          REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
+          HISTORY_PATH_CASE: ${{ inputs.history_path_case }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXPORT_UPDATES" != false || "$R2_DIRECT_UPLOAD" != false ||
+                "$REGISTRY_PRESSURE" != false || "$HISTORY_PATH_CASE" != false ]]; then
+            echo 'Native file selection requires disabled delivery, stress, and history options.' >&2
             exit 1
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -153,7 +173,7 @@ jobs:
           test "$(git -C "$RUNNER_TEMP/candidate" rev-parse HEAD)" = "$CANDIDATE_REVISION"
       - name: Identify pinned public dependency downloads
         id: cache_id
-        if: inputs.use_cache && !inputs.history_path_case
+        if: inputs.use_cache && !inputs.history_path_case && !inputs.reveal_file
         continue-on-error: true
         shell: bash
         run: |
@@ -170,7 +190,7 @@ jobs:
           restore-keys: ${{ steps.cache_id.outputs.prefix }}
       - name: Build protected candidate and validate native lifecycle
         id: validate
-        if: ${{ !inputs.history_path_case }}
+        if: ${{ !inputs.history_path_case && !inputs.reveal_file }}
         timeout-minutes: 40
         shell: bash
         env:
@@ -198,6 +218,18 @@ jobs:
           umask 077
           export NATIVE_REPORT_DIRECTORY="$RUNNER_TEMP/public-report"
           node "$RUNNER_TEMP/candidate/scripts/generation-handoff-validation/history-path-case.mjs" >> "$RUNNER_TEMP/private-validation.log" 2>&1
+      - name: Verify native file selection
+        id: reveal
+        if: inputs.reveal_file
+        timeout-minutes: 18
+        shell: bash
+        env:
+          NATIVE_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
+          NATIVE_CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node "$RUNNER_TEMP/candidate/scripts/reveal-native-validation/run.mjs" >> "$RUNNER_TEMP/private-validation.log" 2>&1
       - name: Upload verified installer directly to R2
         id: r2_upload
         if: success() && inputs.r2_direct_upload && !inputs.export_updates && steps.validate.outcome == 'success'
@@ -223,23 +255,48 @@ jobs:
         run: |
           set -euo pipefail
           node "$RUNNER_TEMP/candidate/scripts/generation-handoff-validation/public-cache.mjs" export >> "$RUNNER_TEMP/private-validation.log" 2>&1
-      - name: Encrypt private failure log
+      - name: Archive native file selection evidence
+        id: reveal_archive
+        if: always() && inputs.reveal_file && steps.admit.outcome == 'success'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          mkdir -p reveal-private
+          files=()
+          for name in private-validation.log private-clone.log reveal-private/commands.log reveal-private/playwright.json candidate/e2e/test-results-reveal-native; do
+            if [[ -e "$name" ]]; then files+=("$name"); fi
+          done
+          tar -czf reveal-private/evidence.partial "${files[@]}" 2> reveal-private/archive.log
+          mv reveal-private/evidence.partial reveal-private/evidence.tar.gz
+      - name: Encrypt private execution evidence
+        id: encrypt
         if: always() && steps.admit.outcome == 'success'
         timeout-minutes: 5
         shell: bash
         env:
           CAPSULE_KEY: ${{ secrets[steps.admit.outputs.key_name] }}
           CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+          REVEAL_FILE: ${{ inputs.reveal_file }}
         run: |
           set -euo pipefail
           umask 077
-          if [[ -f "$RUNNER_TEMP/private-validation.log" ]]; then
+          input=private-validation.log
+          output=private-log.capsule
+          if [[ "$REVEAL_FILE" == true ]]; then
+            input=reveal-private/evidence.tar.gz
+            output=private-evidence.capsule
+            test -s "$RUNNER_TEMP/$input"
+          fi
+          if [[ -f "$RUNNER_TEMP/$input" ]]; then
             printf '%s' "$CAPSULE_KEY" | node --input-type=module -e 'import { readFileSync } from "node:fs"; import path from "node:path"; import { openCapsule } from "./capsule.mjs"; try { openCapsule(readFileSync(path.join(process.env.RUNNER_TEMP, "candidate.capsule")), readFileSync(0, "utf8").trim(), process.env.CAPSULE_SHA256); } catch { console.error("Private log capsule key does not match the dispatched candidate"); process.exit(1); }'
             mkdir -p "$RUNNER_TEMP/public-report"
-            printf '%s' "$CAPSULE_KEY" | node capsule.mjs seal-with-key --bundle "$RUNNER_TEMP/private-validation.log" --output "$RUNNER_TEMP/public-report/private-log.capsule"
+            printf '%s' "$CAPSULE_KEY" | node capsule.mjs seal-with-key --bundle "$RUNNER_TEMP/$input" --output "$RUNNER_TEMP/public-report/$output"
           fi
       - name: Upload exact verified installer, sanitized report and encrypted private log
-        if: always() && !inputs.history_path_case
+        if: always() && !inputs.history_path_case && !inputs.reveal_file
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: native-handoff-${{ matrix.target }}
@@ -262,12 +319,23 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Upload native file selection evidence
+        if: always() && inputs.reveal_file && steps.admit.outcome == 'success' && steps.encrypt.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-reveal-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/public-report/native-reveal.json
+            ${{ runner.temp }}/public-report/private-evidence.capsule
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - name: Remove private candidate and plaintext logs
         if: always()
         timeout-minutes: 5
         shell: bash
         run: |
-          node --input-type=module -e 'import { spawn } from "node:child_process"; import { existsSync } from "node:fs"; import { rm } from "node:fs/promises"; import path from "node:path"; const root = process.env.RUNNER_TEMP; if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(path.resolve(root)).root) throw new Error("Missing runner temp"); const fastRmDir = (target) => !existsSync(target) ? Promise.resolve() : new Promise((resolve) => { const child = process.platform === "win32" ? spawn("cmd.exe", ["/d", "/s", "/c", "rmdir", "/s", "/q", target], { stdio: "ignore" }) : spawn("rm", ["-rf", "--", target], { stdio: "ignore" }); const timer = setTimeout(() => { child.kill("SIGTERM"); resolve(); }, 120_000); child.once("close", () => { clearTimeout(timer); resolve(); }); child.once("error", () => { clearTimeout(timer); resolve(); }); }); await Promise.all(["candidate/node_modules", "candidate/target", "candidate/dist", "native-download-cache-work"].map((rel) => fastRmDir(path.join(root, rel)))); await Promise.all(["candidate", "candidate.capsule", "candidate.bundle", "private-clone.log", "private-validation.log", "native-download-cache-work"].map(async (name) => { const target = path.join(root, name); const isDir = name === "candidate" || name === "native-download-cache-work"; if (isDir) await fastRmDir(target); if (existsSync(target)) await rm(target, { recursive: isDir, force: true }); }));'
+          node --input-type=module -e 'import { spawn } from "node:child_process"; import { existsSync } from "node:fs"; import { rm } from "node:fs/promises"; import path from "node:path"; const root = process.env.RUNNER_TEMP; if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(path.resolve(root)).root) throw new Error("Missing runner temp"); const fastRmDir = (target) => !existsSync(target) ? Promise.resolve() : new Promise((resolve) => { const child = process.platform === "win32" ? spawn("cmd.exe", ["/d", "/s", "/c", "rmdir", "/s", "/q", target], { stdio: "ignore" }) : spawn("rm", ["-rf", "--", target], { stdio: "ignore" }); const timer = setTimeout(() => { child.kill("SIGTERM"); resolve(); }, 120_000); child.once("close", () => { clearTimeout(timer); resolve(); }); child.once("error", () => { clearTimeout(timer); resolve(); }); }); await Promise.all(["candidate/node_modules", "candidate/target", "candidate/dist", "native-download-cache-work"].map((rel) => fastRmDir(path.join(root, rel)))); await Promise.all(["candidate", "candidate.capsule", "candidate.bundle", "private-clone.log", "private-validation.log", "native-download-cache-work", "reveal-private"].map(async (name) => { const target = path.join(root, name); const isDir = ["candidate", "native-download-cache-work", "reveal-private"].includes(name); if (isDir) await fastRmDir(target); if (existsSync(target)) await rm(target, { recursive: isDir, force: true }); }));'
       - name: Save verified public downloads
         if: success() && inputs.use_cache && steps.export_cache.outcome == 'success' && steps.validate.outcome == 'success'
         continue-on-error: true
