@@ -53,6 +53,7 @@ const PHOTOSHOP_INPUTS = [
   'plugins/photoshop/scripts/build.cjs',
   'plugins/photoshop/scripts/build-release.cjs',
   'plugins/photoshop/scripts/check-release.cjs',
+  'plugins/photoshop/scripts/version.cjs',
   'plugins/photoshop/src/CSXS/manifest.xml',
   'plugins/photoshop/src/host/photoshop.jsx',
   'plugins/photoshop/src/panel',
