@@ -234,7 +234,8 @@ export function openCapsule(capsule, key, expectedSha256) {
   if (!/^[a-f0-9]{64}$/.test(expectedSha256) || sha256(capsule) !== expectedSha256) {
     throw new Error('Capsule digest mismatch')
   }
-  if (!capsule.subarray(0, HEADER.length).equals(HEADER) || capsule.length < HEADER.length + 29) {
+  const ciphertextOffset = HEADER.length + 28
+  if (!capsule.subarray(0, HEADER.length).equals(HEADER) || capsule.length < ciphertextOffset) {
     throw new Error('Invalid capsule header')
   }
   const decipher = createDecipheriv(
@@ -243,8 +244,8 @@ export function openCapsule(capsule, key, expectedSha256) {
     capsule.subarray(HEADER.length, HEADER.length + 12)
   )
   decipher.setAAD(HEADER)
-  decipher.setAuthTag(capsule.subarray(HEADER.length + 12, HEADER.length + 28))
-  return Buffer.concat([decipher.update(capsule.subarray(HEADER.length + 28)), decipher.final()])
+  decipher.setAuthTag(capsule.subarray(HEADER.length + 12, ciphertextOffset))
+  return Buffer.concat([decipher.update(capsule.subarray(ciphertextOffset)), decipher.final()])
 }
 
 function main() {
