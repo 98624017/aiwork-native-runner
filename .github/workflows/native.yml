@@ -199,6 +199,7 @@ jobs:
           NATIVE_PUBLIC_DOWNLOAD_CACHE: ${{ inputs.use_cache && steps.cache_id.outcome == 'success' && 'true' || 'false' }}
           NATIVE_EXPORT_UPDATES: ${{ inputs.export_updates }}
           NATIVE_REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
+          NATIVE_CLI_CACHE_SPEC: ${{ secrets[steps.admit.outputs.cli_cache_secret_name] }}
         run: |
           set -euo pipefail
           umask 077

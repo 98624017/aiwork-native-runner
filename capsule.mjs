@@ -93,6 +93,13 @@ export function r2UploadSecretName(dispatchId) {
   return `R2_UPLOAD_${dispatchId.replaceAll('-', '').toUpperCase()}`
 }
 
+export function cliCacheSecretName(dispatchId) {
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(dispatchId)) {
+    throw new Error('Invalid dispatch ID')
+  }
+  return `CLI_CACHE_${dispatchId.replaceAll('-', '').toUpperCase()}`
+}
+
 export function fetchCandidateCapsule({ cwd, output, capsuleSha256 }) {
   const branch = candidateBranchName(capsuleSha256)
   git(cwd, ['fetch', '--no-tags', '--depth=1', 'origin', `refs/heads/${branch}`])
@@ -167,7 +174,12 @@ export function* candidateFiles(source) {
   }
 }
 
-export function snapshotCandidate({ sourceDirectory, outputDirectory, bundlePath }) {
+export function snapshotCandidate({
+  sourceDirectory,
+  outputDirectory,
+  bundlePath,
+  extraFiles = {}
+}) {
   const source = path.resolve(sourceDirectory)
   const output = path.resolve(outputDirectory)
   const bundle = path.resolve(bundlePath)
@@ -190,6 +202,19 @@ export function snapshotCandidate({ sourceDirectory, outputDirectory, bundlePath
     `${JSON.stringify({ schemaVersion: 1, originRevision: git(source, ['rev-parse', 'HEAD']), inputDigest, files }, null, 2)}\n`,
     { mode: 0o600 }
   )
+  for (const [relativePath, content] of Object.entries(extraFiles)) {
+    if (
+      !relativePath ||
+      relativePath.includes('\\') ||
+      path.posix.isAbsolute(relativePath) ||
+      relativePath.split('/').some((part) => part === '' || part === '.' || part === '..')
+    ) {
+      throw new Error(`Invalid extra snapshot path: ${relativePath}`)
+    }
+    const target = path.join(output, ...relativePath.split('/'))
+    mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
+    writeFileSync(target, content, { mode: 0o600 })
+  }
   git(output, ['init', '--initial-branch=main'])
   git(output, ['config', 'core.autocrlf', 'false'])
   git(output, ['add', '--force', '--all'])
@@ -269,12 +294,15 @@ function main() {
   if (command === 'fetch' && values.output && values['expected-sha256'] && values['dispatch-id']) {
     const secretName = dispatchSecretName(values['dispatch-id'])
     const r2SecretName = r2UploadSecretName(values['dispatch-id'])
+    const cliCacheSecret = cliCacheSecretName(values['dispatch-id'])
     fetchCandidateCapsule({
       cwd: process.cwd(),
       output: values.output,
       capsuleSha256: values['expected-sha256']
     })
-    console.log(`key_name=${secretName}\nr2_secret_name=${r2SecretName}`)
+    console.log(
+      `key_name=${secretName}\nr2_secret_name=${r2SecretName}\ncli_cache_secret_name=${cliCacheSecret}`
+    )
     return
   }
   if (command === 'snapshot' && values.source && values.output && values.bundle) {
