@@ -31,6 +31,11 @@ on:
         required: false
         default: false
         type: boolean
+      r2_direct_upload:
+        description: Upload verified installer directly to R2 via single-path presigned PUT URL
+        required: false
+        default: false
+        type: boolean
       registry_pressure:
         description: Run native database contention and packaged restart stress tests
         required: false
@@ -79,7 +84,7 @@ jobs:
       fail-fast: false
       matrix: >-
         ${{ fromJSON(inputs.targets == 'all' &&
-        '{"include":[{"target":"windows-x64","platform":"win32","arch":"x64","runner":"windows-2022"},{"target":"macos-arm64","platform":"darwin","arch":"arm64","runner":"macos-15"},{"target":"macos-x64","platform":"darwin","arch":"x64","runner":"macos-15-intel"}]}'
+        '{"include":[{"target":"windows-x64","platform":"win32","arch":"x64","runner":"windows-2022"},{"target":"macos-arm64","platform":"darwin","arch":"arm64","runner":"macos-15"},{"target":"macos-x64","platform":"darwin","arch":"x64","runner":"macos-15"}]}'
         || needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -121,7 +126,7 @@ jobs:
           umask 077
           [[ "$CAPSULE_SHA256" =~ ^[a-f0-9]{64}$ ]]
           [[ "$CANDIDATE_REVISION" =~ ^[a-f0-9]{40}$ ]]
-          node -e 'const assert = require("node:assert/strict"); assert.match(process.version, /^v22\./); assert.equal(process.platform, process.env.NATIVE_TARGET_PLATFORM); assert.equal(process.arch, process.env.NATIVE_TARGET_ARCH);'
+          node -e 'const assert = require("node:assert/strict"); assert.match(process.version, /^v22\./); assert.equal(process.platform, process.env.NATIVE_TARGET_PLATFORM); const crossMac = process.platform === "darwin" && process.arch === "arm64" && process.env.NATIVE_TARGET_ARCH === "x64"; assert.ok(process.arch === process.env.NATIVE_TARGET_ARCH || crossMac);'
           printf '%s' "$CAPSULE_KEY" | node capsule.mjs open --bundle "$RUNNER_TEMP/candidate.capsule" --output "$RUNNER_TEMP/candidate.bundle" --expected-sha256 "$CAPSULE_SHA256"
           unset CAPSULE_KEY
           git clone --quiet --branch main --config core.autocrlf=false "$RUNNER_TEMP/candidate.bundle" "$RUNNER_TEMP/candidate" 2> "$RUNNER_TEMP/private-clone.log"
@@ -133,7 +138,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --input-type=module -e 'import {createHash} from "node:crypto"; import {readFileSync} from "node:fs"; import path from "node:path"; const prefix = "public-downloads-v1-" + process.platform + "-" + process.arch + "-"; const hash = createHash("sha256"); for (const name of ["pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml"]) hash.update(createHash("sha256").update(readFileSync(path.join(process.env.RUNNER_TEMP, "candidate", name))).digest()); hash.update(process.version); console.log("prefix=" + prefix + "\nkey=" + prefix + hash.digest("hex"));' >> "$GITHUB_OUTPUT"
+          node --input-type=module -e 'import {createHash} from "node:crypto"; import {readFileSync} from "node:fs"; import path from "node:path"; const targetArch = process.env.NATIVE_TARGET_ARCH || process.arch; const prefix = "public-downloads-v2-" + process.platform + "-" + process.arch + "-" + targetArch + "-"; const hash = createHash("sha256"); const normalizeCargoLock = (text) => { const normalized = text.replaceAll("\r\n", "\n"); if (!normalized.includes("[[package]]")) return normalized; return normalized.split(/(?=^\[\[package\]\]\n)/m).filter((block) => !block.startsWith("[[package]]\n") || /^source = /m.test(block)).join(""); }; for (const name of ["pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml"]) { const raw = readFileSync(path.join(process.env.RUNNER_TEMP, "candidate", name), "utf8"); const data = name === "Cargo.lock" ? normalizeCargoLock(raw) : raw; hash.update(createHash("sha256").update(data).digest()); } hash.update(process.version.split(".")[0]); console.log("prefix=" + prefix + "\nkey=" + prefix + hash.digest("hex"));' >> "$GITHUB_OUTPUT"
       - name: Restore public downloads
         id: restore_cache
         if: inputs.use_cache && steps.cache_id.outcome == 'success'
@@ -159,6 +164,20 @@ jobs:
           export NATIVE_REPORT_DIRECTORY="$RUNNER_TEMP/public-report"
           export NATIVE_PRIVATE_LOG_PATH="$RUNNER_TEMP/private-validation.log"
           node "$RUNNER_TEMP/candidate/scripts/generation-handoff-validation/native-run.mjs" >> "$NATIVE_PRIVATE_LOG_PATH" 2>&1
+      - name: Upload verified installer directly to R2
+        id: r2_upload
+        if: success() && inputs.r2_direct_upload && !inputs.export_updates && steps.validate.outcome == 'success'
+        timeout-minutes: 5
+        shell: bash
+        env:
+          R2_UPLOAD_SPEC: ${{ secrets[steps.admit.outputs.r2_secret_name] }}
+          TARGET_NAME: ${{ matrix.target }}
+          INSTALLER_PATH: ${{ steps.validate.outputs.installer_path }}
+          REPORT_PATH: ${{ runner.temp }}/public-report/native-handoff.json
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$R2_UPLOAD_SPEC" | node --input-type=module -e 'import assert from "node:assert/strict"; import { createHash } from "node:crypto"; import { createReadStream, readFileSync, writeFileSync } from "node:fs"; import { lstat } from "node:fs/promises"; import path from "node:path"; const raw = readFileSync(0, "utf8").trim(); assert.ok(raw.length > 0, "Missing R2 upload spec"); const specs = JSON.parse(raw); const spec = specs[process.env.TARGET_NAME]; assert.ok(spec && typeof spec.url === "string" && typeof spec.objectKey === "string" && typeof spec.basename === "string", "Missing target R2 upload spec"); const parsedUrl = new URL(spec.url); assert.equal(parsedUrl.protocol, "https:"); assert.ok(parsedUrl.hostname.endsWith(".r2.cloudflarestorage.com"), "Unexpected R2 upload host"); const reportPath = process.env.REPORT_PATH; const report = JSON.parse(readFileSync(reportPath, "utf8")); assert.equal(report.passed, true, "Cannot upload failed validation installer"); assert.equal(report.installer?.basename, spec.basename, "Installer basename mismatch"); const filePath = process.env.INSTALLER_PATH; assert.equal(path.basename(filePath), spec.basename, "Installer path mismatch"); const stat = await lstat(filePath); assert.ok(stat.isFile() && stat.nlink === 1 && stat.size === report.installer.size, "Installer stat mismatch"); const hash = createHash("sha256"); for await (const chunk of createReadStream(filePath)) hash.update(chunk); assert.equal(hash.digest("hex"), report.installer.sha256, "Installer digest mismatch before R2 PUT"); const response = await fetch(spec.url, { method: "PUT", headers: { "content-type": spec.headers["content-type"], "content-disposition": spec.headers["content-disposition"], "cache-control": spec.headers["cache-control"], "content-length": String(stat.size) }, body: createReadStream(filePath), duplex: "half", redirect: "error", signal: AbortSignal.timeout(240_000) }); if (!response.ok) { console.error("Direct R2 PUT failed with HTTP " + response.status); process.exit(1); } report.r2DirectUpload = { uploaded: true, objectKey: spec.objectKey, uploadedAt: new Date().toISOString() }; writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n", "utf8");'
       - name: Prepare verified public downloads for caching
         id: export_cache
         if: success() && inputs.use_cache && steps.cache_id.outcome == 'success' && steps.restore_cache.outputs.cache-hit != 'true' && steps.validate.outcome == 'success'
@@ -190,7 +209,7 @@ jobs:
         with:
           name: native-handoff-${{ matrix.target }}
           path: |
-            ${{ steps.validate.outcome == 'success' && steps.validate.outputs.installer_path || '' }}
+            ${{ steps.validate.outcome == 'success' && !(inputs.r2_direct_upload && !inputs.export_updates && steps.r2_upload.outcome == 'success') && steps.validate.outputs.installer_path || '' }}
             ${{ inputs.export_updates && steps.validate.outcome == 'success' && steps.validate.outputs.update_paths || '' }}
             ${{ runner.temp }}/public-report/native-handoff.json
             ${{ runner.temp }}/public-report/private-log.capsule
@@ -202,7 +221,7 @@ jobs:
         timeout-minutes: 5
         shell: bash
         run: |
-          node --input-type=module -e 'import { rm } from "node:fs/promises"; import path from "node:path"; const root = process.env.RUNNER_TEMP; if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(path.resolve(root)).root) throw new Error("Missing runner temp"); for (const name of ["candidate", "candidate.capsule", "candidate.bundle", "private-clone.log", "private-validation.log", "native-download-cache-work"]) await rm(path.join(root, name), { recursive: name === "candidate" || name === "native-download-cache-work", force: true });'
+          node --input-type=module -e 'import { spawnSync } from "node:child_process"; import { existsSync } from "node:fs"; import { rm } from "node:fs/promises"; import path from "node:path"; const root = process.env.RUNNER_TEMP; if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(path.resolve(root)).root) throw new Error("Missing runner temp"); const fastRmDir = (target) => { if (!existsSync(target)) return; if (process.platform === "win32") spawnSync("cmd.exe", ["/d", "/s", "/c", "rmdir", "/s", "/q", target], { stdio: "ignore", timeout: 120_000 }); else spawnSync("rm", ["-rf", "--", target], { stdio: "ignore", timeout: 120_000 }); }; for (const name of ["candidate", "candidate.capsule", "candidate.bundle", "private-clone.log", "private-validation.log", "native-download-cache-work"]) { const target = path.join(root, name); const isDir = name === "candidate" || name === "native-download-cache-work"; if (isDir) fastRmDir(target); if (existsSync(target)) await rm(target, { recursive: isDir, force: true }); }'
       - name: Save verified public downloads
         if: success() && inputs.use_cache && steps.export_cache.outcome == 'success' && steps.validate.outcome == 'success'
         continue-on-error: true

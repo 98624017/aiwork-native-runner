@@ -53,7 +53,7 @@ const FORBIDDEN =
 const NATIVE_TARGETS = {
   'windows-x64': { platform: 'win32', arch: 'x64', runner: 'windows-2022' },
   'macos-arm64': { platform: 'darwin', arch: 'arm64', runner: 'macos-15' },
-  'macos-x64': { platform: 'darwin', arch: 'x64', runner: 'macos-15-intel' }
+  'macos-x64': { platform: 'darwin', arch: 'x64', runner: 'macos-15' }
 }
 
 export function normalizeNativeTargets(value) {
@@ -84,6 +84,13 @@ export function dispatchSecretName(dispatchId) {
     throw new Error('Invalid dispatch ID')
   }
   return `CAPSULE_KEY_${dispatchId.replaceAll('-', '').toUpperCase()}`
+}
+
+export function r2UploadSecretName(dispatchId) {
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(dispatchId)) {
+    throw new Error('Invalid dispatch ID')
+  }
+  return `R2_UPLOAD_${dispatchId.replaceAll('-', '').toUpperCase()}`
 }
 
 export function fetchCandidateCapsule({ cwd, output, capsuleSha256 }) {
@@ -260,12 +267,13 @@ function main() {
   }
   if (command === 'fetch' && values.output && values['expected-sha256'] && values['dispatch-id']) {
     const secretName = dispatchSecretName(values['dispatch-id'])
+    const r2SecretName = r2UploadSecretName(values['dispatch-id'])
     fetchCandidateCapsule({
       cwd: process.cwd(),
       output: values.output,
       capsuleSha256: values['expected-sha256']
     })
-    console.log(`key_name=${secretName}`)
+    console.log(`key_name=${secretName}\nr2_secret_name=${r2SecretName}`)
     return
   }
   if (command === 'snapshot' && values.source && values.output && values.bundle) {
