@@ -113,7 +113,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version: ^24.11.0
           package-manager-cache: false
       - name: Validate requested native targets
         id: targets
@@ -159,7 +159,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version: ^24.11.0
           package-manager-cache: false
       - name: Check requested targets before opening candidate
         shell: bash
@@ -202,7 +202,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --input-type=module -e 'import {createHash} from "node:crypto"; import {readFileSync} from "node:fs"; import path from "node:path"; const targetArch = process.env.NATIVE_TARGET_ARCH || process.arch; const prefix = "public-downloads-v3-" + process.platform + "-" + process.arch + "-" + targetArch + "-"; const hash = createHash("sha256"); const normalizeCargoLock = (text) => { const normalized = text.replaceAll("\r\n", "\n"); if (!normalized.includes("[[package]]")) return normalized; return normalized.split(/(?=^\[\[package\]\]\n)/m).filter((block) => !block.startsWith("[[package]]\n") || /^source = /m.test(block)).join(""); }; for (const name of ["pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml"]) { const raw = readFileSync(path.join(process.env.RUNNER_TEMP, "candidate", name), "utf8"); const data = name === "Cargo.lock" ? normalizeCargoLock(raw) : raw; hash.update(createHash("sha256").update(data).digest()); } hash.update(process.version.split(".")[0]); console.log("prefix=" + prefix + "\nkey=" + prefix + hash.digest("hex"));' >> "$GITHUB_OUTPUT"
+          node --input-type=module -e 'import {createHash} from "node:crypto"; import {readFileSync} from "node:fs"; import path from "node:path"; const targetArch = process.env.NATIVE_TARGET_ARCH || process.arch; const prefix = "public-downloads-v3-" + process.platform + "-" + process.arch + "-" + targetArch + "-"; const hash = createHash("sha256"); const normalizeCargoLock = (text) => { const normalized = text.replaceAll("\r\n", "\n"); if (!normalized.includes("[[package]]")) return normalized; return normalized.split(/(?=^\[\[package\]\]\n)/m).filter((block) => !block.startsWith("[[package]]\n") || /^source = /m.test(block)).join(""); }; for (const name of ["pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml", "scripts/generation-handoff-validation/public-cache-policy.mjs"]) { const raw = readFileSync(path.join(process.env.RUNNER_TEMP, "candidate", name), "utf8"); const data = name === "Cargo.lock" ? normalizeCargoLock(raw) : raw.replaceAll("\r\n", "\n"); hash.update(createHash("sha256").update(data).digest()); } hash.update(process.version.split(".")[0]); console.log("prefix=" + prefix + "\nkey=" + prefix + hash.digest("hex"));' >> "$GITHUB_OUTPUT"
       - name: Restore public downloads
         id: restore_cache
         if: inputs.use_cache && steps.cache_id.outcome == 'success'
@@ -221,6 +221,7 @@ jobs:
           NATIVE_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
           NATIVE_CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
           NATIVE_PUBLIC_DOWNLOAD_CACHE: ${{ inputs.use_cache && steps.cache_id.outcome == 'success' && 'true' || 'false' }}
+          NATIVE_DOWNLOAD_CACHE_RESULT: ${{ !inputs.use_cache && 'disabled' || steps.restore_cache.outcome != 'success' && 'unavailable' || steps.restore_cache.outputs.cache-hit == 'true' && 'exact' || steps.restore_cache.outputs.cache-matched-key && 'partial' || 'miss' }}
           NATIVE_EXPORT_UPDATES: ${{ inputs.export_updates }}
           NATIVE_REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
           NATIVE_CLI_CACHE_SPEC: ${{ secrets[steps.admit.outputs.cli_cache_secret_name] }}
@@ -395,7 +396,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version: ^24.11.0
           package-manager-cache: false
       - name: Fetch and verify the immutable encrypted candidate
         id: admit
@@ -447,6 +448,7 @@ jobs:
           NATIVE_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
           NATIVE_CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
           QUALITY_MODE: unit
+          QUALITY_PNPM_CACHE_RESULT: ${{ !inputs.use_cache && 'disabled' || steps.restore_pnpm_cache.outcome != 'success' && 'unavailable' || steps.restore_pnpm_cache.outputs.cache-hit == 'true' && 'exact' || steps.restore_pnpm_cache.outputs.cache-matched-key && 'partial' || 'miss' }}
           QUALITY_SHARD: ${{ matrix.shard }}
           QUALITY_SHARDS: '8'
         run: |
@@ -518,7 +520,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version: ^24.11.0
           package-manager-cache: false
       - name: Fetch and verify the immutable encrypted candidate
         id: admit
@@ -578,6 +580,8 @@ jobs:
           NATIVE_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
           NATIVE_CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
           QUALITY_MODE: packaged-e2e
+          QUALITY_PNPM_CACHE_RESULT: ${{ !inputs.use_cache && 'disabled' || steps.restore_pnpm_cache.outcome != 'success' && 'unavailable' || steps.restore_pnpm_cache.outputs.cache-hit == 'true' && 'exact' || steps.restore_pnpm_cache.outputs.cache-matched-key && 'partial' || 'miss' }}
+          QUALITY_ELECTRON_CACHE_RESULT: ${{ !inputs.use_cache && 'disabled' || steps.restore_electron_cache.outcome != 'success' && 'unavailable' || steps.restore_electron_cache.outputs.cache-hit == 'true' && 'exact' || steps.restore_electron_cache.outputs.cache-matched-key && 'partial' || 'miss' }}
         run: |
           set -euo pipefail
           umask 077

@@ -39,6 +39,7 @@ export const CANDIDATE_INPUTS = [
   'tsconfig.json',
   'tsconfig.node.json',
   'tsconfig.web.json',
+  'vite.config.mjs',
   'vitest.config.ts'
 ]
 
