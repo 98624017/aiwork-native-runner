@@ -51,13 +51,18 @@ on:
         required: false
         default: false
         type: boolean
+      native_intel:
+        description: Run macos-x64 on a native macos-15-intel runner with full Electron runtime E2E instead of macos-15 cross-static packaging
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   plan:
-    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.targets != 'all' || inputs.history_path_case || inputs.reveal_file)
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.targets != 'all' || inputs.history_path_case || inputs.reveal_file || inputs.native_intel)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -106,16 +111,21 @@ jobs:
         shell: bash
         env:
           REQUESTED_TARGETS: ${{ inputs.targets }}
+          NATIVE_INTEL: ${{ inputs.native_intel }}
         run: |
           set -euo pipefail
-          matrix=$(node capsule.mjs plan --targets "$REQUESTED_TARGETS")
+          if [[ "${NATIVE_INTEL:-false}" == true ]]; then
+            matrix=$(node capsule.mjs plan --targets "$REQUESTED_TARGETS" --native-intel)
+          else
+            matrix=$(node capsule.mjs plan --targets "$REQUESTED_TARGETS")
+          fi
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
   native:
     name: native-${{ matrix.target }}
     if: >-
       !cancelled() && github.actor == github.repository_owner &&
       github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
-      ((inputs.targets == 'all' && needs.plan.result == 'skipped') || needs.plan.result == 'success')
+      ((inputs.targets == 'all' && !inputs.native_intel && needs.plan.result == 'skipped') || needs.plan.result == 'success')
     needs: plan
     concurrency:
       group: native-handoff-${{ inputs.dispatch_id }}-${{ matrix.target }}
@@ -123,8 +133,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix: >-
-        ${{ fromJSON(inputs.targets == 'all' &&
-        '{"include":[{"target":"windows-x64","platform":"win32","arch":"x64","runner":"windows-2022"},{"target":"macos-arm64","platform":"darwin","arch":"arm64","runner":"macos-15"},{"target":"macos-x64","platform":"darwin","arch":"x64","runner":"macos-15-intel"}]}'
+        ${{ fromJSON(inputs.targets == 'all' && !inputs.native_intel &&
+        '{"include":[{"target":"windows-x64","platform":"win32","arch":"x64","runner":"windows-2022"},{"target":"macos-arm64","platform":"darwin","arch":"arm64","runner":"macos-15"},{"target":"macos-x64","platform":"darwin","arch":"x64","runner":"macos-15"}]}'
         || needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -161,12 +171,13 @@ jobs:
           CAPSULE_KEY: ${{ secrets[steps.admit.outputs.key_name] }}
           CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
           CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
+          NATIVE_INTEL: ${{ inputs.native_intel }}
         run: |
           set -euo pipefail
           umask 077
           [[ "$CAPSULE_SHA256" =~ ^[a-f0-9]{64}$ ]]
           [[ "$CANDIDATE_REVISION" =~ ^[a-f0-9]{40}$ ]]
-          node -e 'const assert = require("node:assert/strict"); assert.match(process.version, /^v22\./); assert.equal(process.platform, process.env.NATIVE_TARGET_PLATFORM); const darwinCross = process.platform === "darwin" && process.arch === "arm64" && process.env.NATIVE_TARGET_ARCH === "x64"; assert.ok(process.arch === process.env.NATIVE_TARGET_ARCH || darwinCross, "Unsupported host/target arch");'
+          node -e 'const assert = require("node:assert/strict"); assert.match(process.version, /^v22\./); assert.equal(process.platform, process.env.NATIVE_TARGET_PLATFORM); const darwinCross = process.env.NATIVE_INTEL !== "true" && process.platform === "darwin" && process.arch === "arm64" && process.env.NATIVE_TARGET_ARCH === "x64"; assert.ok(process.arch === process.env.NATIVE_TARGET_ARCH || darwinCross, "Unsupported host/target arch");'
           printf '%s' "$CAPSULE_KEY" | node capsule.mjs open --bundle "$RUNNER_TEMP/candidate.capsule" --output "$RUNNER_TEMP/candidate.bundle" --expected-sha256 "$CAPSULE_SHA256"
           unset CAPSULE_KEY
           git clone --quiet --branch main --config core.autocrlf=false "$RUNNER_TEMP/candidate.bundle" "$RUNNER_TEMP/candidate" 2> "$RUNNER_TEMP/private-clone.log"

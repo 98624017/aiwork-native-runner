@@ -56,7 +56,7 @@ const NATIVE_TARGETS = {
   'macos-x64': { platform: 'darwin', arch: 'x64', runner: 'macos-15' }
 }
 
-export function normalizeNativeTargets(value) {
+export function normalizeNativeTargets(value, { nativeIntel = false } = {}) {
   const requested = typeof value === 'string' ? value.split(',').map((target) => target.trim()) : []
   const targets =
     requested.length === 1 && requested[0] === 'all' ? Object.keys(NATIVE_TARGETS) : requested
@@ -67,7 +67,13 @@ export function normalizeNativeTargets(value) {
   ) {
     throw new Error('Invalid native target selection')
   }
-  return { include: targets.map((target) => ({ target, ...NATIVE_TARGETS[target] })) }
+  return {
+    include: targets.map((target) => ({
+      target,
+      ...NATIVE_TARGETS[target],
+      ...(nativeIntel && target === 'macos-x64' ? { runner: 'macos-15-intel' } : {})
+    }))
+  }
 }
 
 export function sha256(bytes) {
@@ -282,13 +288,18 @@ function main() {
       output: { type: 'string' },
       bundle: { type: 'string' },
       targets: { type: 'string' },
+      'native-intel': { type: 'boolean', default: false },
       'dispatch-id': { type: 'string' },
       'key-output': { type: 'string' },
       'expected-sha256': { type: 'string' }
     }
   })
   if (command === 'plan') {
-    console.log(JSON.stringify(normalizeNativeTargets(values.targets)))
+    console.log(
+      JSON.stringify(
+        normalizeNativeTargets(values.targets, { nativeIntel: values['native-intel'] })
+      )
+    )
     return
   }
   if (command === 'fetch' && values.output && values['expected-sha256'] && values['dispatch-id']) {
