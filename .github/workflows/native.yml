@@ -56,13 +56,18 @@ on:
         required: false
         default: false
         type: boolean
+      remote_quality:
+        description: Run parallel Linux 4-shard unit tests and packaged E2E inside this run as the formal release quality gate
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   plan:
-    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.targets != 'all' || inputs.history_path_case || inputs.reveal_file || inputs.native_intel || inputs.export_updates || inputs.registry_pressure)
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.targets != 'all' || inputs.history_path_case || inputs.reveal_file || inputs.native_intel || inputs.registry_pressure)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -76,11 +81,13 @@ jobs:
           EXPORT_UPDATES: ${{ inputs.export_updates }}
           R2_DIRECT_UPLOAD: ${{ inputs.r2_direct_upload }}
           REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
+          REMOTE_QUALITY: ${{ inputs.remote_quality }}
         run: |
           set -euo pipefail
           if [[ "$REQUESTED_TARGETS" != windows-x64 || "$EXPORT_UPDATES" != false ||
-                "$R2_DIRECT_UPLOAD" != false || "$REGISTRY_PRESSURE" != false ]]; then
-            echo 'Windows history validation requires windows-x64 and disabled delivery and stress options.' >&2
+                "$R2_DIRECT_UPLOAD" != false || "$REGISTRY_PRESSURE" != false ||
+                "${REMOTE_QUALITY:-false}" != false ]]; then
+            echo 'Windows history validation requires windows-x64 and disabled delivery, quality, and stress options.' >&2
             exit 1
           fi
       - name: Check native file selection validation inputs
@@ -91,11 +98,13 @@ jobs:
           R2_DIRECT_UPLOAD: ${{ inputs.r2_direct_upload }}
           REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
           HISTORY_PATH_CASE: ${{ inputs.history_path_case }}
+          REMOTE_QUALITY: ${{ inputs.remote_quality }}
         run: |
           set -euo pipefail
           if [[ "$EXPORT_UPDATES" != false || "$R2_DIRECT_UPLOAD" != false ||
-                "$REGISTRY_PRESSURE" != false || "$HISTORY_PATH_CASE" != false ]]; then
-            echo 'Native file selection requires disabled delivery, stress, and history options.' >&2
+                "$REGISTRY_PRESSURE" != false || "$HISTORY_PATH_CASE" != false ||
+                "${REMOTE_QUALITY:-false}" != false ]]; then
+            echo 'Native file selection requires disabled delivery, quality, stress, and history options.' >&2
             exit 1
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -113,11 +122,10 @@ jobs:
           REQUESTED_TARGETS: ${{ inputs.targets }}
           NATIVE_INTEL: ${{ inputs.native_intel }}
           REVEAL_FILE: ${{ inputs.reveal_file }}
-          EXPORT_UPDATES: ${{ inputs.export_updates }}
           REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
         run: |
           set -euo pipefail
-          if [[ "${NATIVE_INTEL:-false}" == true || "${REVEAL_FILE:-false}" == true || "${EXPORT_UPDATES:-false}" == true || "${REGISTRY_PRESSURE:-false}" == true ]]; then
+          if [[ "${NATIVE_INTEL:-false}" == true || "${REVEAL_FILE:-false}" == true || "${REGISTRY_PRESSURE:-false}" == true ]]; then
             matrix=$(node capsule.mjs plan --targets "$REQUESTED_TARGETS" --native-intel)
           else
             matrix=$(node capsule.mjs plan --targets "$REQUESTED_TARGETS")
@@ -128,7 +136,7 @@ jobs:
     if: >-
       !cancelled() && github.actor == github.repository_owner &&
       github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
-      ((inputs.targets == 'all' && !inputs.native_intel && !inputs.reveal_file && !inputs.export_updates && !inputs.registry_pressure && needs.plan.result == 'skipped') || needs.plan.result == 'success')
+      ((inputs.targets == 'all' && !inputs.native_intel && !inputs.reveal_file && !inputs.registry_pressure && !inputs.history_path_case && needs.plan.result == 'skipped') || needs.plan.result == 'success')
     needs: plan
     concurrency:
       group: native-handoff-${{ inputs.dispatch_id }}-${{ matrix.target }}
@@ -136,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: >-
-        ${{ fromJSON(inputs.targets == 'all' && !inputs.native_intel && !inputs.reveal_file && !inputs.export_updates && !inputs.registry_pressure &&
+        ${{ fromJSON(inputs.targets == 'all' && !inputs.native_intel && !inputs.reveal_file && !inputs.registry_pressure && !inputs.history_path_case &&
         '{"include":[{"target":"windows-x64","platform":"win32","arch":"x64","runner":"windows-2022"},{"target":"macos-arm64","platform":"darwin","arch":"arm64","runner":"macos-15"},{"target":"macos-x64","platform":"darwin","arch":"x64","runner":"macos-15"}]}'
         || needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
@@ -176,14 +184,13 @@ jobs:
           CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
           NATIVE_INTEL: ${{ inputs.native_intel }}
           REVEAL_FILE: ${{ inputs.reveal_file }}
-          EXPORT_UPDATES: ${{ inputs.export_updates }}
           REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
         run: |
           set -euo pipefail
           umask 077
           [[ "$CAPSULE_SHA256" =~ ^[a-f0-9]{64}$ ]]
           [[ "$CANDIDATE_REVISION" =~ ^[a-f0-9]{40}$ ]]
-          node -e 'const assert = require("node:assert/strict"); assert.match(process.version, /^v22\./); assert.equal(process.platform, process.env.NATIVE_TARGET_PLATFORM); const darwinCross = process.env.NATIVE_INTEL !== "true" && process.env.REVEAL_FILE !== "true" && process.env.EXPORT_UPDATES !== "true" && process.env.REGISTRY_PRESSURE !== "true" && process.platform === "darwin" && process.arch === "arm64" && process.env.NATIVE_TARGET_ARCH === "x64"; assert.ok(process.arch === process.env.NATIVE_TARGET_ARCH || darwinCross, "Unsupported host/target arch");'
+          node -e 'const assert = require("node:assert/strict"); assert.match(process.version, /^v22\./); assert.equal(process.platform, process.env.NATIVE_TARGET_PLATFORM); const darwinCross = process.env.NATIVE_INTEL !== "true" && process.env.REVEAL_FILE !== "true" && process.env.REGISTRY_PRESSURE !== "true" && process.platform === "darwin" && process.arch === "arm64" && process.env.NATIVE_TARGET_ARCH === "x64"; assert.ok(process.arch === process.env.NATIVE_TARGET_ARCH || darwinCross, "Unsupported host/target arch");'
           printf '%s' "$CAPSULE_KEY" | node capsule.mjs open --bundle "$RUNNER_TEMP/candidate.capsule" --output "$RUNNER_TEMP/candidate.bundle" --expected-sha256 "$CAPSULE_SHA256"
           unset CAPSULE_KEY
           git clone --quiet --branch main --config core.autocrlf=false "$RUNNER_TEMP/candidate.bundle" "$RUNNER_TEMP/candidate" 2> "$RUNNER_TEMP/private-clone.log"
@@ -366,3 +373,259 @@ jobs:
         shell: bash
         run: |
           node --input-type=module -e 'import { rm } from "node:fs/promises"; import path from "node:path"; const root = process.env.RUNNER_TEMP; if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(path.resolve(root)).root) throw new Error("Missing runner temp"); await rm(path.join(root, "public-downloads-transport"), { recursive: true, force: true });'
+  quality-unit:
+    name: quality-unit-${{ matrix.shard }}
+    if: >-
+      !cancelled() && github.actor == github.repository_owner &&
+      github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
+      inputs.remote_quality && !inputs.history_path_case && !inputs.reveal_file
+    concurrency:
+      group: native-handoff-${{ inputs.dispatch_id }}-quality-unit-${{ matrix.shard }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Fetch and verify the immutable encrypted candidate
+        id: admit
+        shell: bash
+        env:
+          CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+          DISPATCH_ID: ${{ inputs.dispatch_id }}
+        run: |
+          set -euo pipefail
+          node capsule.mjs fetch --expected-sha256 "$CAPSULE_SHA256" --dispatch-id "$DISPATCH_ID" --output "$RUNNER_TEMP/candidate.capsule" >> "$GITHUB_OUTPUT"
+      - name: Authenticate and open candidate
+        timeout-minutes: 5
+        shell: bash
+        env:
+          CAPSULE_KEY: ${{ secrets[steps.admit.outputs.key_name] }}
+          CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+          CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$CAPSULE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CANDIDATE_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          printf '%s' "$CAPSULE_KEY" | node capsule.mjs open --bundle "$RUNNER_TEMP/candidate.capsule" --output "$RUNNER_TEMP/candidate.bundle" --expected-sha256 "$CAPSULE_SHA256"
+          unset CAPSULE_KEY
+          git clone --quiet --branch main --config core.autocrlf=false "$RUNNER_TEMP/candidate.bundle" "$RUNNER_TEMP/candidate" 2> "$RUNNER_TEMP/private-clone.log"
+          test "$(git -C "$RUNNER_TEMP/candidate" rev-parse HEAD)" = "$CANDIDATE_REVISION"
+      - name: Identify public pnpm store key
+        id: pnpm_cache_id
+        if: inputs.use_cache
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import { createHash } from "node:crypto"; import { readFileSync } from "node:fs"; import path from "node:path"; const prefix = "public-linux-pnpm-store-v1-"; const hash = createHash("sha256").update(readFileSync(path.join(process.env.RUNNER_TEMP, "candidate", "pnpm-lock.yaml"), "utf8")).update(process.version.split(".")[0]).digest("hex"); console.log("prefix=" + prefix + "\nkey=" + prefix + hash);' >> "$GITHUB_OUTPUT"
+      - name: Restore public pnpm store
+        id: restore_pnpm_cache
+        if: inputs.use_cache && steps.pnpm_cache_id.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/public-pnpm-store
+          key: ${{ steps.pnpm_cache_id.outputs.key }}
+          restore-keys: ${{ steps.pnpm_cache_id.outputs.prefix }}
+      - name: Run remote unit test shard
+        id: quality
+        timeout-minutes: 10
+        shell: bash
+        env:
+          NATIVE_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
+          NATIVE_CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+          QUALITY_MODE: unit
+          QUALITY_SHARD: ${{ matrix.shard }}
+          QUALITY_SHARDS: '4'
+        run: |
+          set -euo pipefail
+          umask 077
+          export NATIVE_REPORT_DIRECTORY="$RUNNER_TEMP/public-report"
+          export NATIVE_PRIVATE_LOG_PATH="$RUNNER_TEMP/private-validation.log"
+          node "$RUNNER_TEMP/candidate/scripts/generation-handoff-validation/quality-run.mjs" >> "$NATIVE_PRIVATE_LOG_PATH" 2>&1
+      - name: Encrypt private execution evidence
+        id: encrypt
+        if: always() && steps.admit.outcome == 'success'
+        timeout-minutes: 5
+        shell: bash
+        env:
+          CAPSULE_KEY: ${{ secrets[steps.admit.outputs.key_name] }}
+          CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -f "$RUNNER_TEMP/private-validation.log" ]]; then
+            printf '%s' "$CAPSULE_KEY" | node --input-type=module -e 'import { readFileSync } from "node:fs"; import path from "node:path"; import { openCapsule } from "./capsule.mjs"; try { openCapsule(readFileSync(path.join(process.env.RUNNER_TEMP, "candidate.capsule")), readFileSync(0, "utf8").trim(), process.env.CAPSULE_SHA256); } catch { console.error("Private log capsule key does not match the dispatched candidate"); process.exit(1); }'
+            mkdir -p "$RUNNER_TEMP/public-report"
+            printf '%s' "$CAPSULE_KEY" | node capsule.mjs seal-with-key --bundle "$RUNNER_TEMP/private-validation.log" --output "$RUNNER_TEMP/public-report/private-log.capsule"
+          fi
+      - name: Upload quality report and encrypted private log
+        if: always() && steps.admit.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: quality-unit-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/public-report/quality-report.json
+            ${{ runner.temp }}/public-report/private-log.capsule
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Remove private candidate and plaintext logs
+        if: always()
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          node --input-type=module -e 'import { rm } from "node:fs/promises"; import path from "node:path"; const root = process.env.RUNNER_TEMP; if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(path.resolve(root)).root) throw new Error("Missing runner temp"); await Promise.all(["candidate", "candidate.capsule", "candidate.bundle", "private-clone.log", "private-validation.log"].map((name) => rm(path.join(root, name), { recursive: true, force: true })));'
+      - name: Save public pnpm store
+        if: success() && inputs.use_cache && matrix.shard == 1 && steps.pnpm_cache_id.outcome == 'success' && steps.restore_pnpm_cache.outputs.cache-hit != 'true' && steps.quality.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/public-pnpm-store
+          key: ${{ steps.pnpm_cache_id.outputs.key }}
+      - name: Remove public cache staging
+        if: always()
+        shell: bash
+        run: |
+          node --input-type=module -e 'import { rm } from "node:fs/promises"; import path from "node:path"; const root = process.env.RUNNER_TEMP; if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(path.resolve(root)).root) throw new Error("Missing runner temp"); await rm(path.join(root, "public-pnpm-store"), { recursive: true, force: true });'
+  quality-packaged-e2e:
+    name: quality-packaged-e2e
+    if: >-
+      !cancelled() && github.actor == github.repository_owner &&
+      github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
+      inputs.remote_quality && !inputs.history_path_case && !inputs.reveal_file
+    concurrency:
+      group: native-handoff-${{ inputs.dispatch_id }}-quality-packaged-e2e
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Fetch and verify the immutable encrypted candidate
+        id: admit
+        shell: bash
+        env:
+          CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+          DISPATCH_ID: ${{ inputs.dispatch_id }}
+        run: |
+          set -euo pipefail
+          node capsule.mjs fetch --expected-sha256 "$CAPSULE_SHA256" --dispatch-id "$DISPATCH_ID" --output "$RUNNER_TEMP/candidate.capsule" >> "$GITHUB_OUTPUT"
+      - name: Authenticate and open candidate
+        timeout-minutes: 5
+        shell: bash
+        env:
+          CAPSULE_KEY: ${{ secrets[steps.admit.outputs.key_name] }}
+          CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+          CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$CAPSULE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CANDIDATE_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          printf '%s' "$CAPSULE_KEY" | node capsule.mjs open --bundle "$RUNNER_TEMP/candidate.capsule" --output "$RUNNER_TEMP/candidate.bundle" --expected-sha256 "$CAPSULE_SHA256"
+          unset CAPSULE_KEY
+          git clone --quiet --branch main --config core.autocrlf=false "$RUNNER_TEMP/candidate.bundle" "$RUNNER_TEMP/candidate" 2> "$RUNNER_TEMP/private-clone.log"
+          test "$(git -C "$RUNNER_TEMP/candidate" rev-parse HEAD)" = "$CANDIDATE_REVISION"
+      - name: Identify public Linux cache keys
+        id: linux_cache_id
+        if: inputs.use_cache
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import { createHash } from "node:crypto"; import { readFileSync } from "node:fs"; import path from "node:path"; const pnpmPrefix = "public-linux-pnpm-store-v1-"; const pnpmHash = createHash("sha256").update(readFileSync(path.join(process.env.RUNNER_TEMP, "candidate", "pnpm-lock.yaml"), "utf8")).update(process.version.split(".")[0]).digest("hex"); const pkg = JSON.parse(readFileSync(path.join(process.env.RUNNER_TEMP, "candidate", "package.json"), "utf8")); const electronVersion = pkg.devDependencies?.electron || "unknown"; console.log("pnpm_prefix=" + pnpmPrefix + "\npnpm_key=" + pnpmPrefix + pnpmHash + "\nelectron_key=public-linux-electron-v1-" + electronVersion);' >> "$GITHUB_OUTPUT"
+      - name: Restore public pnpm store
+        id: restore_pnpm_cache
+        if: inputs.use_cache && steps.linux_cache_id.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/public-pnpm-store
+          key: ${{ steps.linux_cache_id.outputs.pnpm_key }}
+          restore-keys: ${{ steps.linux_cache_id.outputs.pnpm_prefix }}
+      - name: Restore public Electron cache
+        id: restore_electron_cache
+        if: inputs.use_cache && steps.linux_cache_id.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/public-electron-cache
+          key: ${{ steps.linux_cache_id.outputs.electron_key }}
+      - name: Run remote packaged E2E and contract checks
+        id: quality
+        timeout-minutes: 12
+        shell: bash
+        env:
+          NATIVE_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
+          NATIVE_CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+          QUALITY_MODE: packaged-e2e
+        run: |
+          set -euo pipefail
+          umask 077
+          export NATIVE_REPORT_DIRECTORY="$RUNNER_TEMP/public-report"
+          export NATIVE_PRIVATE_LOG_PATH="$RUNNER_TEMP/private-validation.log"
+          node "$RUNNER_TEMP/candidate/scripts/generation-handoff-validation/quality-run.mjs" >> "$NATIVE_PRIVATE_LOG_PATH" 2>&1
+      - name: Encrypt private execution evidence
+        id: encrypt
+        if: always() && steps.admit.outcome == 'success'
+        timeout-minutes: 5
+        shell: bash
+        env:
+          CAPSULE_KEY: ${{ secrets[steps.admit.outputs.key_name] }}
+          CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -f "$RUNNER_TEMP/private-validation.log" ]]; then
+            printf '%s' "$CAPSULE_KEY" | node --input-type=module -e 'import { readFileSync } from "node:fs"; import path from "node:path"; import { openCapsule } from "./capsule.mjs"; try { openCapsule(readFileSync(path.join(process.env.RUNNER_TEMP, "candidate.capsule")), readFileSync(0, "utf8").trim(), process.env.CAPSULE_SHA256); } catch { console.error("Private log capsule key does not match the dispatched candidate"); process.exit(1); }'
+            mkdir -p "$RUNNER_TEMP/public-report"
+            printf '%s' "$CAPSULE_KEY" | node capsule.mjs seal-with-key --bundle "$RUNNER_TEMP/private-validation.log" --output "$RUNNER_TEMP/public-report/private-log.capsule"
+          fi
+      - name: Upload quality report and encrypted private log
+        if: always() && steps.admit.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: quality-packaged-e2e
+          path: |
+            ${{ runner.temp }}/public-report/quality-report.json
+            ${{ runner.temp }}/public-report/private-log.capsule
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Remove private candidate and plaintext logs
+        if: always()
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          node --input-type=module -e 'import { rm } from "node:fs/promises"; import path from "node:path"; const root = process.env.RUNNER_TEMP; if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(path.resolve(root)).root) throw new Error("Missing runner temp"); await Promise.all(["candidate", "candidate.capsule", "candidate.bundle", "private-clone.log", "private-validation.log"].map((name) => rm(path.join(root, name), { recursive: true, force: true })));'
+      - name: Save public Electron cache
+        if: success() && inputs.use_cache && steps.linux_cache_id.outcome == 'success' && steps.restore_electron_cache.outputs.cache-hit != 'true' && steps.quality.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/public-electron-cache
+          key: ${{ steps.linux_cache_id.outputs.electron_key }}
+      - name: Remove public cache staging
+        if: always()
+        shell: bash
+        run: |
+          node --input-type=module -e 'import { rm } from "node:fs/promises"; import path from "node:path"; const root = process.env.RUNNER_TEMP; if (!root || !path.isAbsolute(root) || path.resolve(root) === path.parse(path.resolve(root)).root) throw new Error("Missing runner temp"); await Promise.all(["public-pnpm-store", "public-electron-cache"].map((name) => rm(path.join(root, name), { recursive: true, force: true })));'

@@ -56,6 +56,14 @@ const NATIVE_TARGETS = {
   'macos-x64': { platform: 'darwin', arch: 'x64', runner: 'macos-15' }
 }
 
+export const REMOTE_QUALITY_JOB_NAMES = Object.freeze([
+  'quality-unit-1',
+  'quality-unit-2',
+  'quality-unit-3',
+  'quality-unit-4',
+  'quality-packaged-e2e'
+])
+
 export function normalizeNativeTargets(value, { nativeIntel = false } = {}) {
   const requested = typeof value === 'string' ? value.split(',').map((target) => target.trim()) : []
   const targets =
