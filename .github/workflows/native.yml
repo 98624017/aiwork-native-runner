@@ -56,6 +56,11 @@ on:
         required: false
         default: false
         type: boolean
+      photoshop:
+        description: Test the release Photoshop panel and bundled CLI with simulated host and provider
+        required: false
+        default: false
+        type: boolean
       native_intel:
         description: Run macos-x64 on a native macos-15-intel runner with full Electron runtime E2E instead of macos-15 cross-static packaging
         required: false
@@ -72,7 +77,7 @@ permissions:
 
 jobs:
   plan:
-    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.targets != 'all' || inputs.history_path_case || inputs.reveal_file || inputs.desktop_layout || inputs.native_intel || inputs.registry_pressure)
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.targets != 'all' || inputs.history_path_case || inputs.reveal_file || inputs.desktop_layout || inputs.photoshop || inputs.native_intel || inputs.registry_pressure)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -96,14 +101,14 @@ jobs:
             exit 1
           fi
       - name: Check native UI validation inputs
-        if: inputs.reveal_file || inputs.desktop_layout
+        if: inputs.reveal_file || inputs.desktop_layout || inputs.photoshop
         shell: bash
         env:
           EXPORT_UPDATES: ${{ inputs.export_updates }}
           R2_DIRECT_UPLOAD: ${{ inputs.r2_direct_upload }}
           REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
           HISTORY_PATH_CASE: ${{ inputs.history_path_case }}
-          MIXED_SUITES: ${{ inputs.reveal_file && inputs.desktop_layout }}
+          MIXED_SUITES: ${{ (inputs.reveal_file && inputs.desktop_layout) || (inputs.photoshop && (inputs.reveal_file || inputs.desktop_layout)) }}
           REMOTE_QUALITY: ${{ inputs.remote_quality }}
         run: |
           set -euo pipefail
@@ -127,7 +132,7 @@ jobs:
         env:
           REQUESTED_TARGETS: ${{ inputs.targets }}
           NATIVE_INTEL: ${{ inputs.native_intel }}
-          NATIVE_UI: ${{ inputs.reveal_file || inputs.desktop_layout }}
+          NATIVE_UI: ${{ inputs.reveal_file || inputs.desktop_layout || inputs.photoshop }}
           REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
         run: |
           set -euo pipefail
@@ -142,7 +147,7 @@ jobs:
     if: >-
       !cancelled() && github.actor == github.repository_owner &&
       github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
-      ((inputs.targets == 'all' && !inputs.native_intel && !inputs.reveal_file && !inputs.desktop_layout && !inputs.registry_pressure && !inputs.history_path_case && needs.plan.result == 'skipped') || needs.plan.result == 'success')
+      ((inputs.targets == 'all' && !inputs.native_intel && !inputs.reveal_file && !inputs.desktop_layout && !inputs.photoshop && !inputs.registry_pressure && !inputs.history_path_case && needs.plan.result == 'skipped') || needs.plan.result == 'success')
     needs: plan
     concurrency:
       group: native-handoff-${{ inputs.dispatch_id }}-${{ matrix.target }}
@@ -150,7 +155,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: >-
-        ${{ fromJSON(inputs.targets == 'all' && !inputs.native_intel && !inputs.reveal_file && !inputs.desktop_layout && !inputs.registry_pressure && !inputs.history_path_case &&
+        ${{ fromJSON(inputs.targets == 'all' && !inputs.native_intel && !inputs.reveal_file && !inputs.desktop_layout && !inputs.photoshop && !inputs.registry_pressure && !inputs.history_path_case &&
         '{"include":[{"target":"windows-x64","platform":"win32","arch":"x64","runner":"windows-2022"},{"target":"macos-arm64","platform":"darwin","arch":"arm64","runner":"macos-15"},{"target":"macos-x64","platform":"darwin","arch":"x64","runner":"macos-15"}]}'
         || needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
@@ -189,7 +194,7 @@ jobs:
           CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
           CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
           NATIVE_INTEL: ${{ inputs.native_intel }}
-          NATIVE_UI: ${{ inputs.reveal_file || inputs.desktop_layout }}
+          NATIVE_UI: ${{ inputs.reveal_file || inputs.desktop_layout || inputs.photoshop }}
           REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
         run: |
           set -euo pipefail
@@ -203,7 +208,7 @@ jobs:
           test "$(git -C "$RUNNER_TEMP/candidate" rev-parse HEAD)" = "$CANDIDATE_REVISION"
       - name: Identify pinned public dependency downloads
         id: cache_id
-        if: inputs.use_cache && !inputs.history_path_case && !inputs.reveal_file && !inputs.desktop_layout
+        if: inputs.use_cache && !inputs.history_path_case && !inputs.reveal_file && !inputs.desktop_layout && !inputs.photoshop
         continue-on-error: true
         shell: bash
         run: |
@@ -220,7 +225,7 @@ jobs:
           restore-keys: ${{ steps.cache_id.outputs.prefix }}
       - name: Build protected candidate and validate native lifecycle
         id: validate
-        if: ${{ !inputs.history_path_case && !inputs.reveal_file && !inputs.desktop_layout }}
+        if: ${{ !inputs.history_path_case && !inputs.reveal_file && !inputs.desktop_layout && !inputs.photoshop }}
         timeout-minutes: 40
         shell: bash
         env:
@@ -252,11 +257,11 @@ jobs:
           node "$RUNNER_TEMP/candidate/scripts/generation-handoff-validation/history-path-case.mjs" >> "$RUNNER_TEMP/private-validation.log" 2>&1
       - name: Verify native desktop UI
         id: reveal
-        if: inputs.reveal_file || inputs.desktop_layout
-        timeout-minutes: 18
+        if: inputs.reveal_file || inputs.desktop_layout || inputs.photoshop
+        timeout-minutes: ${{ inputs.photoshop && 30 || 18 }}
         shell: bash
         env:
-          NATIVE_UI_SUITE: ${{ inputs.desktop_layout && 'desktop-layout-native' || 'reveal-file-native' }}
+          NATIVE_UI_SUITE: ${{ inputs.photoshop && 'photoshop-native' || inputs.desktop_layout && 'desktop-layout-native' || 'reveal-file-native' }}
           NATIVE_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
           NATIVE_CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
         run: |
@@ -290,7 +295,7 @@ jobs:
           node "$RUNNER_TEMP/candidate/scripts/generation-handoff-validation/public-cache.mjs" export >> "$RUNNER_TEMP/private-validation.log" 2>&1
       - name: Archive native desktop UI evidence
         id: reveal_archive
-        if: always() && (inputs.reveal_file || inputs.desktop_layout) && steps.admit.outcome == 'success'
+        if: always() && (inputs.reveal_file || inputs.desktop_layout || inputs.photoshop) && steps.admit.outcome == 'success'
         timeout-minutes: 3
         shell: bash
         run: |
@@ -312,7 +317,7 @@ jobs:
         env:
           CAPSULE_KEY: ${{ secrets[steps.admit.outputs.key_name] }}
           CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
-          NATIVE_UI: ${{ inputs.reveal_file || inputs.desktop_layout }}
+          NATIVE_UI: ${{ inputs.reveal_file || inputs.desktop_layout || inputs.photoshop }}
         run: |
           set -euo pipefail
           umask 077
@@ -329,7 +334,7 @@ jobs:
             printf '%s' "$CAPSULE_KEY" | node capsule.mjs seal-with-key --bundle "$RUNNER_TEMP/$input" --output "$RUNNER_TEMP/public-report/$output"
           fi
       - name: Upload exact verified installer, sanitized report and encrypted private log
-        if: always() && !inputs.history_path_case && !inputs.reveal_file && !inputs.desktop_layout
+        if: always() && !inputs.history_path_case && !inputs.reveal_file && !inputs.desktop_layout && !inputs.photoshop
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: native-handoff-${{ matrix.target }}
@@ -353,12 +358,12 @@ jobs:
           compression-level: 0
           retention-days: 7
       - name: Upload native desktop UI evidence
-        if: always() && (inputs.reveal_file || inputs.desktop_layout) && steps.admit.outcome == 'success' && steps.encrypt.outcome == 'success'
+        if: always() && (inputs.reveal_file || inputs.desktop_layout || inputs.photoshop) && steps.admit.outcome == 'success' && steps.encrypt.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: native-${{ inputs.desktop_layout && 'layout' || 'reveal' }}-${{ matrix.target }}
+          name: native-${{ inputs.photoshop && 'photoshop' || inputs.desktop_layout && 'layout' || 'reveal' }}-${{ matrix.target }}
           path: |
-            ${{ runner.temp }}/public-report/native-${{ inputs.desktop_layout && 'layout' || 'reveal' }}.json
+            ${{ runner.temp }}/public-report/native-${{ inputs.photoshop && 'photoshop' || inputs.desktop_layout && 'layout' || 'reveal' }}.json
             ${{ runner.temp }}/public-report/private-evidence.capsule
           if-no-files-found: error
           compression-level: 0
@@ -386,7 +391,7 @@ jobs:
     if: >-
       !cancelled() && github.actor == github.repository_owner &&
       github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
-      inputs.remote_quality && !inputs.history_path_case && !inputs.reveal_file && !inputs.desktop_layout
+      inputs.remote_quality && !inputs.history_path_case && !inputs.reveal_file && !inputs.desktop_layout && !inputs.photoshop
     concurrency:
       group: native-handoff-${{ inputs.dispatch_id }}-quality-unit-${{ matrix.shard }}
       cancel-in-progress: false
@@ -514,7 +519,7 @@ jobs:
     if: >-
       !cancelled() && github.actor == github.repository_owner &&
       github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
-      inputs.remote_quality && !inputs.history_path_case && !inputs.reveal_file && !inputs.desktop_layout
+      inputs.remote_quality && !inputs.history_path_case && !inputs.reveal_file && !inputs.desktop_layout && !inputs.photoshop
     concurrency:
       group: native-handoff-${{ inputs.dispatch_id }}-quality-packaged-e2e
       cancel-in-progress: false

@@ -45,6 +45,21 @@ export const CANDIDATE_INPUTS = [
 
 export const EXCLUDED_INPUTS = ['scripts/video-parser-release/ed25519-private.pem']
 
+const PHOTOSHOP_INPUTS = [
+  'plugins/photoshop/package.json',
+  'plugins/photoshop/package-lock.json',
+  'plugins/photoshop/COPYRIGHT.txt',
+  'plugins/photoshop/docs/director3d-source.md',
+  'plugins/photoshop/scripts/build.cjs',
+  'plugins/photoshop/scripts/build-release.cjs',
+  'plugins/photoshop/scripts/check-release.cjs',
+  'plugins/photoshop/src/CSXS/manifest.xml',
+  'plugins/photoshop/src/host/photoshop.jsx',
+  'plugins/photoshop/src/panel',
+  'plugins/photoshop/tests/capture-fixture.cjs',
+  'plugins/photoshop/tests/runner-cep.cjs'
+]
+
 const HEADER = Buffer.from('NATIVE-CAPSULE-1\n')
 const FORBIDDEN =
   /(?:^|\/)(?:node_modules|test-results|playwright-report|\.git)(?:\/|$)|(?:^|\/)\.env(?:\.|$)|\.(?:agekey|pem|p12|pfx|key|sqlite|db)$/i
@@ -154,20 +169,25 @@ function git(cwd, args, env = {}) {
   return result.stdout.trim()
 }
 
-export function assertCandidatePath(name) {
+export function assertCandidatePath(name, { includePhotoshop = false } = {}) {
+  const pluginInput =
+    includePhotoshop &&
+    (PHOTOSHOP_INPUTS.includes(name) ||
+      /^plugins\/photoshop\/src\/panel\/(?:index\.html|[a-z0-9-]+\.(?:css|js))$/.test(name))
   if (
     !name ||
     name.includes('\\') ||
     name.split('/').some((part) => part === '..' || part === '.') ||
     path.posix.isAbsolute(name) ||
     FORBIDDEN.test(name) ||
-    !CANDIDATE_INPUTS.some((input) => name === input || name.startsWith(`${input}/`))
+    (!pluginInput &&
+      !CANDIDATE_INPUTS.some((input) => name === input || name.startsWith(`${input}/`)))
   ) {
     throw new Error('Candidate file is outside the allowed input set')
   }
 }
 
-export function* candidateFiles(source) {
+export function* candidateFiles(source, { includePhotoshop = false } = {}) {
   const names = git(source, [
     'ls-files',
     '-z',
@@ -176,13 +196,14 @@ export function* candidateFiles(source) {
     '--exclude-standard',
     '--',
     ...CANDIDATE_INPUTS,
+    ...(includePhotoshop ? PHOTOSHOP_INPUTS : []),
     ...EXCLUDED_INPUTS.map((name) => `:(exclude)${name}`)
   ])
     .split('\0')
     .filter(Boolean)
     .sort()
   for (const name of names) {
-    assertCandidatePath(name)
+    assertCandidatePath(name, { includePhotoshop })
     const from = path.join(source, name)
     const stats = lstatSync(from, { throwIfNoEntry: false })
     if (!stats) continue
@@ -195,6 +216,7 @@ export function snapshotCandidate({
   sourceDirectory,
   outputDirectory,
   bundlePath,
+  includePhotoshop = false,
   extraFiles = {}
 }) {
   const source = path.resolve(sourceDirectory)
@@ -206,7 +228,7 @@ export function snapshotCandidate({
   }
   mkdirSync(output, { mode: 0o700 })
   const files = []
-  for (const { name, from, mode } of candidateFiles(source)) {
+  for (const { name, from, mode } of candidateFiles(source, { includePhotoshop })) {
     const to = path.join(output, name)
     mkdirSync(path.dirname(to), { recursive: true })
     copyFileSync(from, to)
