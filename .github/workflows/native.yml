@@ -113,7 +113,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: Validate requested native targets
         id: targets
@@ -159,7 +159,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: Check requested targets before opening candidate
         shell: bash
@@ -190,7 +190,7 @@ jobs:
           umask 077
           [[ "$CAPSULE_SHA256" =~ ^[a-f0-9]{64}$ ]]
           [[ "$CANDIDATE_REVISION" =~ ^[a-f0-9]{40}$ ]]
-          node -e 'const assert = require("node:assert/strict"); assert.match(process.version, /^v22\./); assert.equal(process.platform, process.env.NATIVE_TARGET_PLATFORM); const darwinCross = process.env.NATIVE_INTEL !== "true" && process.env.REVEAL_FILE !== "true" && process.env.REGISTRY_PRESSURE !== "true" && process.platform === "darwin" && process.arch === "arm64" && process.env.NATIVE_TARGET_ARCH === "x64"; assert.ok(process.arch === process.env.NATIVE_TARGET_ARCH || darwinCross, "Unsupported host/target arch");'
+          node -e 'const assert = require("node:assert/strict"); assert.match(process.version, /^v24\./); assert.equal(process.platform, process.env.NATIVE_TARGET_PLATFORM); const darwinCross = process.env.NATIVE_INTEL !== "true" && process.env.REVEAL_FILE !== "true" && process.env.REGISTRY_PRESSURE !== "true" && process.platform === "darwin" && process.arch === "arm64" && process.env.NATIVE_TARGET_ARCH === "x64"; assert.ok(process.arch === process.env.NATIVE_TARGET_ARCH || darwinCross, "Unsupported host/target arch");'
           printf '%s' "$CAPSULE_KEY" | node capsule.mjs open --bundle "$RUNNER_TEMP/candidate.capsule" --output "$RUNNER_TEMP/candidate.bundle" --expected-sha256 "$CAPSULE_SHA256"
           unset CAPSULE_KEY
           git clone --quiet --branch main --config core.autocrlf=false "$RUNNER_TEMP/candidate.bundle" "$RUNNER_TEMP/candidate" 2> "$RUNNER_TEMP/private-clone.log"
@@ -395,7 +395,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: Fetch and verify the immutable encrypted candidate
         id: admit
@@ -518,7 +518,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - name: Fetch and verify the immutable encrypted candidate
         id: admit
