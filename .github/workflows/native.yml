@@ -57,7 +57,7 @@ on:
         default: false
         type: boolean
       remote_quality:
-        description: Run parallel Linux 4-shard unit tests and packaged E2E inside this run as the formal release quality gate
+        description: Run parallel Linux 8-shard unit tests and packaged E2E inside this run as the formal release quality gate
         required: false
         default: false
         type: boolean
@@ -257,7 +257,7 @@ jobs:
           node "$RUNNER_TEMP/candidate/scripts/reveal-native-validation/run.mjs" >> "$RUNNER_TEMP/private-validation.log" 2>&1
       - name: Upload verified installer directly to R2
         id: r2_upload
-        if: success() && inputs.r2_direct_upload && !inputs.export_updates && steps.validate.outcome == 'success'
+        if: success() && inputs.r2_direct_upload && steps.validate.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
         shell: bash
@@ -385,7 +385,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -448,7 +448,7 @@ jobs:
           NATIVE_CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
           QUALITY_MODE: unit
           QUALITY_SHARD: ${{ matrix.shard }}
-          QUALITY_SHARDS: '4'
+          QUALITY_SHARDS: '8'
         run: |
           set -euo pipefail
           umask 077

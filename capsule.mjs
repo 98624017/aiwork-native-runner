@@ -61,6 +61,10 @@ export const REMOTE_QUALITY_JOB_NAMES = Object.freeze([
   'quality-unit-2',
   'quality-unit-3',
   'quality-unit-4',
+  'quality-unit-5',
+  'quality-unit-6',
+  'quality-unit-7',
+  'quality-unit-8',
   'quality-packaged-e2e'
 ])
 
