@@ -166,7 +166,7 @@ jobs:
           umask 077
           [[ "$CAPSULE_SHA256" =~ ^[a-f0-9]{64}$ ]]
           [[ "$CANDIDATE_REVISION" =~ ^[a-f0-9]{40}$ ]]
-          node -e 'const assert = require("node:assert/strict"); assert.match(process.version, /^v22\./); assert.equal(process.platform, process.env.NATIVE_TARGET_PLATFORM); assert.equal(process.arch, process.env.NATIVE_TARGET_ARCH);'
+          node -e 'const assert = require("node:assert/strict"); assert.match(process.version, /^v22\./); assert.equal(process.platform, process.env.NATIVE_TARGET_PLATFORM); const darwinCross = process.platform === "darwin" && process.arch === "arm64" && process.env.NATIVE_TARGET_ARCH === "x64"; assert.ok(process.arch === process.env.NATIVE_TARGET_ARCH || darwinCross, "Unsupported host/target arch");'
           printf '%s' "$CAPSULE_KEY" | node capsule.mjs open --bundle "$RUNNER_TEMP/candidate.capsule" --output "$RUNNER_TEMP/candidate.bundle" --expected-sha256 "$CAPSULE_SHA256"
           unset CAPSULE_KEY
           git clone --quiet --branch main --config core.autocrlf=false "$RUNNER_TEMP/candidate.bundle" "$RUNNER_TEMP/candidate" 2> "$RUNNER_TEMP/private-clone.log"
