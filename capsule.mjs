@@ -82,7 +82,7 @@ export const REMOTE_QUALITY_JOB_NAMES = Object.freeze([
   'quality-packaged-e2e'
 ])
 
-export function normalizeNativeTargets(value, { nativeIntel = false } = {}) {
+export function normalizeNativeTargets(value, { nativeIntel = false, photoshop = false } = {}) {
   const requested = typeof value === 'string' ? value.split(',').map((target) => target.trim()) : []
   const targets =
     requested.length === 1 && requested[0] === 'all' ? Object.keys(NATIVE_TARGETS) : requested
@@ -97,7 +97,8 @@ export function normalizeNativeTargets(value, { nativeIntel = false } = {}) {
     include: targets.map((target) => ({
       target,
       ...NATIVE_TARGETS[target],
-      ...(nativeIntel && target === 'macos-x64' ? { runner: 'macos-15-intel' } : {})
+      ...((nativeIntel || photoshop) && target === 'macos-x64' ? { runner: 'macos-15-intel' } : {}),
+      ...(photoshop && target === 'macos-arm64' ? { runner: 'macos-26' } : {})
     }))
   }
 }
@@ -322,6 +323,7 @@ function main() {
       bundle: { type: 'string' },
       targets: { type: 'string' },
       'native-intel': { type: 'boolean', default: false },
+      photoshop: { type: 'boolean', default: false },
       'dispatch-id': { type: 'string' },
       'key-output': { type: 'string' },
       'expected-sha256': { type: 'string' }
@@ -330,7 +332,10 @@ function main() {
   if (command === 'plan') {
     console.log(
       JSON.stringify(
-        normalizeNativeTargets(values.targets, { nativeIntel: values['native-intel'] })
+        normalizeNativeTargets(values.targets, {
+          nativeIntel: values['native-intel'],
+          photoshop: values.photoshop
+        })
       )
     )
     return

@@ -132,11 +132,14 @@ jobs:
         env:
           REQUESTED_TARGETS: ${{ inputs.targets }}
           NATIVE_INTEL: ${{ inputs.native_intel }}
+          PHOTOSHOP: ${{ inputs.photoshop }}
           NATIVE_UI: ${{ inputs.reveal_file || inputs.desktop_layout || inputs.photoshop }}
           REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
         run: |
           set -euo pipefail
-          if [[ "${NATIVE_INTEL:-false}" == true || "${NATIVE_UI:-false}" == true || "${REGISTRY_PRESSURE:-false}" == true ]]; then
+          if [[ "${PHOTOSHOP:-false}" == true ]]; then
+            matrix=$(node capsule.mjs plan --targets "$REQUESTED_TARGETS" --photoshop)
+          elif [[ "${NATIVE_INTEL:-false}" == true || "${NATIVE_UI:-false}" == true || "${REGISTRY_PRESSURE:-false}" == true ]]; then
             matrix=$(node capsule.mjs plan --targets "$REQUESTED_TARGETS" --native-intel)
           else
             matrix=$(node capsule.mjs plan --targets "$REQUESTED_TARGETS")
