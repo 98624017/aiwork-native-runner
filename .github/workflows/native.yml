@@ -41,18 +41,38 @@ on:
         required: false
         default: false
         type: boolean
+      history_path_case:
+        description: Run the Windows history path casing regression
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   plan:
-    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && inputs.targets != 'all'
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && (inputs.targets != 'all' || inputs.history_path_case)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
     steps:
+      - name: Check Windows history validation inputs
+        if: inputs.history_path_case
+        shell: bash
+        env:
+          REQUESTED_TARGETS: ${{ inputs.targets }}
+          EXPORT_UPDATES: ${{ inputs.export_updates }}
+          R2_DIRECT_UPLOAD: ${{ inputs.r2_direct_upload }}
+          REGISTRY_PRESSURE: ${{ inputs.registry_pressure }}
+        run: |
+          set -euo pipefail
+          if [[ "$REQUESTED_TARGETS" != windows-x64 || "$EXPORT_UPDATES" != false ||
+                "$R2_DIRECT_UPLOAD" != false || "$REGISTRY_PRESSURE" != false ]]; then
+            echo 'Windows history validation requires windows-x64 and disabled delivery and stress options.' >&2
+            exit 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
@@ -133,7 +153,7 @@ jobs:
           test "$(git -C "$RUNNER_TEMP/candidate" rev-parse HEAD)" = "$CANDIDATE_REVISION"
       - name: Identify pinned public dependency downloads
         id: cache_id
-        if: inputs.use_cache
+        if: inputs.use_cache && !inputs.history_path_case
         continue-on-error: true
         shell: bash
         run: |
@@ -150,6 +170,7 @@ jobs:
           restore-keys: ${{ steps.cache_id.outputs.prefix }}
       - name: Build protected candidate and validate native lifecycle
         id: validate
+        if: ${{ !inputs.history_path_case }}
         timeout-minutes: 40
         shell: bash
         env:
@@ -164,6 +185,19 @@ jobs:
           export NATIVE_REPORT_DIRECTORY="$RUNNER_TEMP/public-report"
           export NATIVE_PRIVATE_LOG_PATH="$RUNNER_TEMP/private-validation.log"
           node "$RUNNER_TEMP/candidate/scripts/generation-handoff-validation/native-run.mjs" >> "$NATIVE_PRIVATE_LOG_PATH" 2>&1
+      - name: Verify Windows history path casing
+        id: history_case
+        if: inputs.history_path_case
+        timeout-minutes: 12
+        shell: bash
+        env:
+          NATIVE_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
+          NATIVE_CAPSULE_SHA256: ${{ inputs.capsule_sha256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export NATIVE_REPORT_DIRECTORY="$RUNNER_TEMP/public-report"
+          node "$RUNNER_TEMP/candidate/scripts/generation-handoff-validation/history-path-case.mjs" >> "$RUNNER_TEMP/private-validation.log" 2>&1
       - name: Upload verified installer directly to R2
         id: r2_upload
         if: success() && inputs.r2_direct_upload && !inputs.export_updates && steps.validate.outcome == 'success'
@@ -205,7 +239,7 @@ jobs:
             printf '%s' "$CAPSULE_KEY" | node capsule.mjs seal-with-key --bundle "$RUNNER_TEMP/private-validation.log" --output "$RUNNER_TEMP/public-report/private-log.capsule"
           fi
       - name: Upload exact verified installer, sanitized report and encrypted private log
-        if: always()
+        if: always() && !inputs.history_path_case
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: native-handoff-${{ matrix.target }}
@@ -213,6 +247,17 @@ jobs:
             ${{ steps.validate.outcome == 'success' && !(inputs.r2_direct_upload && !inputs.export_updates && steps.r2_upload.outcome == 'success') && steps.validate.outputs.installer_path || '' }}
             ${{ inputs.export_updates && steps.validate.outcome == 'success' && steps.validate.outputs.update_paths || '' }}
             ${{ runner.temp }}/public-report/native-handoff.json
+            ${{ runner.temp }}/public-report/private-log.capsule
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Upload Windows history validation evidence
+        if: always() && inputs.history_path_case && steps.admit.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: history-path-case-windows-x64
+          path: |
+            ${{ steps.history_case.outcome == 'success' && format('{0}/public-report/history-path-case.json', runner.temp) || '' }}
             ${{ runner.temp }}/public-report/private-log.capsule
           if-no-files-found: error
           compression-level: 0
