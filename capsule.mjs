@@ -53,7 +53,7 @@ const FORBIDDEN =
 const NATIVE_TARGETS = {
   'windows-x64': { platform: 'win32', arch: 'x64', runner: 'windows-2022' },
   'macos-arm64': { platform: 'darwin', arch: 'arm64', runner: 'macos-15' },
-  'macos-x64': { platform: 'darwin', arch: 'x64', runner: 'macos-15' }
+  'macos-x64': { platform: 'darwin', arch: 'x64', runner: 'macos-15-intel' }
 }
 
 export function normalizeNativeTargets(value) {
